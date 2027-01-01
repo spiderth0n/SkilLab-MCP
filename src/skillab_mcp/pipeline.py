@@ -34,6 +34,7 @@ def discover(
         f"{len(res['eligible'])} eligible, "
         f"{len(res['skipped_license'])} skipped (license), "
         f"{len(res['skipped_has_mcp'])} skipped (already has MCP), "
+        f"{len(res.get('skipped_not_agent', []))} skipped (not a deployable agent), "
         f"{len(res['flagged_malicious'])} flagged malicious."
     )
     return make_response(
@@ -76,6 +77,15 @@ def wrap(
             next_options=[
                 "Pick a repository with a permissive license (MIT, Apache-2.0, BSD, ISC).",
             ],
+            ok=False,
+        )
+    if agent.status == "skipped_not_agent" or (agent.agent_check and not agent.agent_check.get("accepted", False)):
+        reasons = "; ".join(agent.agent_check.get("reasons", [])) or "not a deployable agent"
+        return make_response(
+            step="wrap",
+            summary=f"Skipped wrapping {agent.full_name}: {reasons}",
+            data={"agent": agent.to_dict()},
+            next_options=["Run 'discover' and pick a repository that provides a runnable agent."],
             ok=False,
         )
     res = generate_wrapper(agent, output_dir)

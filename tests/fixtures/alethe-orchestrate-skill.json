@@ -1,0 +1,24 @@
+{
+  "_attribution": "Excerpts from https://github.com/Kc1t/alethe-orchestrate-skill at bcc53a604edafdcbf41973e6690af889f85c919a; license MIT; see original repository LICENSE.",
+  "full_name": "Kc1t/alethe-orchestrate-skill",
+  "description": "Agent skill that orchestrates Codex, Claude Code, Antigravity, Kimi and any CLI agent with playbooks that save context and quota, then reports what each run did and cost.",
+  "readme": "<a id=\"readme-top\"></a>\n\n<br />\n<div align=\"center\">\n  <a href=\"https://github.com/Kc1t/alethe-orchestrate-skill\">\n    <img src=\"./docs/assets/alethe.png\" alt=\"Alethe logo\" width=\"120\">\n  </a>\n\n  <h1 align=\"center\">alethe-orchestrate</h1>\n\n  <p align=\"center\"><b>Orchestrate coding agents, and prove it was worth it.</b></p>\n\n  <p align=\"center\">\n    <b>Video:</b> <a href=\"https://www.youtube.com/watch?v=ujW-e6w3NQA\">How to Orchestrate AI Agents with a FREE Skill</a>\n    <br />\n    <b>Author:</b> <a href=\"https://kc1t.com\">Kau\u00e3 Miguel</a> \u00b7 <a href=\"https://www.youtube.com/@kc_1t\">YouTube @kc_1t</a>\n  </p>\n\n  <p align=\"center\">\n    <a href=\"https://github.com/Kc1t/alethe-orchestrate-skill/actions/workflows/ci.yml\"><img alt=\"CI\" src=\"https://github.com/Kc1t/alethe-orchestrate-skill/actions/workflows/ci.yml/badge.svg\"></a>\n    <a href=\"./CHANGELOG.md\"><img alt=\"Skill version\" src=\"https://img.shields.io/badge/skill-v24-4f46e5?style=flat-square\"></a>\n    <a href=\"./LICENSE\"><img alt=\"License\" src=\"https://img.shields.io/badge/license-MIT-blue?style=flat-square\"></a>\n    <img alt=\"Python 3.9+ optional\" src=\"https://img.shields.io/badge/python-3.9%2B%20optional-3776ab?style=flat-square&logo=python&logoColor=white\">\n    <img alt=\"Windows, macOS and Linux\" src=\"https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square\">\n    <a href=\"https://agentskills.io\"><img alt=\"Agent Skill\" src=\"https://img.shields.io/badge/Agent%20Skill-SKILL.md-111?style=flat-square\"></a>\n  </p>\n\n  <p align=\"center\"><b>English</b> \u00b7 <a href=\"./README.pt-BR.md\">Portugu\u00eas (BR)</a></p>\n</div>\n\n## Install\n\n```sh\nnpx skills add Kc1t/alethe-orchestrate-skill\n```\n\n<details>\n<summary>Claude Code plugin, Codex plugin or by hand</summary>\n\n```text\n/plugin marketplace add Kc1t/alethe-orchestrate-skill\n/plugin install alethe-orchestrate@alethe\n```\n\n```sh\ncodex plugin marketplace add Kc1t/alethe-orchestrate-skill\ncodex plugin add alethe-orchestrate@alethe\n```\n\nOr copy `skills/alethe` into `~/.claude/skills/`, `~/.codex/skills/` or\n`~/.agents/skills/`.\n\n</details>\n\n## Getting Started\n\n1. **Install** with the command above.\n2. **`/alethe setup`** checks which agent CLIs you have and whether they are logged in, lists their models, and proposes three profiles: base, savings and aggressive. Nothing is saved until you approve.\n3. **`/alethe always`** (optional) keeps it on in every project, so you never type `/alethe` again.\n4. **Ask for the work**: `/alethe move the billing endpoints to v2`, or just ask in plain words while it is on. The lead picks a playbook, previews the plan and runs the workers.\n5. **`/alethe status`** while it runs, **`/alethe stop`** to stop it.\n6. **`/alethe report`** when it is done: what each worker did, why, and what it cost. **`/alethe mark <worker> used`** records what you kept.\n\n",
+  "files": [
+    ".gitattributes",
+    ".gitignore",
+    "CHANGELOG.md",
+    "CITATION.cff",
+    "LICENSE",
+    "README.md",
+    "README.pt-BR.md"
+  ],
+  "pyproject": "",
+  "topics": [
+    "agent-skills",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "llm",
+    "orchestration"
+  ]
+}

@@ -37,3 +37,9 @@ skillab-mcp serve --port 8790
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Evaluation and filtering details
+
+- Discovery accepts only deployable agents: a runnable CLI or server that takes tasks, uses tools or actions, has an agent loop, and can be installed. Benchmarks and evaluation harnesses, datasets, skill or prompt collections, and libraries without an agent loop are listed under `skipped_not_agent`.
+- Each wrapper gets its own QG cases derived from the upstream README, tool schemas and documented examples: at least three core tasks, one edge case and one next-options check. The rubric is fixed before tuning and remains unchanged throughout the tuning loop.
+- The tuner keeps a new version only when it improves the score, comparing minimum alone score first and then minimum chained score, without reducing either score. If verification regresses, it falls back to an earlier retained version.

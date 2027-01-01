@@ -77,6 +77,13 @@ def import_wrapper(
         }
 
     manifest = json.loads((wdir / "manifest.json").read_text(encoding="utf-8"))
+    agent_check = manifest.get("agent_check") or {}
+    if agent_check and not agent_check.get("accepted", False):
+        return {
+            "imported": False,
+            "status": "rejected",
+            "reason": "Not a deployable agent: " + "; ".join(agent_check.get("reasons", [])),
+        }
     slug = str(manifest["slug"])
     dest = repo / "agents" / slug
     if dest.exists():

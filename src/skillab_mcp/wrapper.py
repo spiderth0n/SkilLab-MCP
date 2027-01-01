@@ -372,6 +372,7 @@ def generate_wrapper(agent: DiscoveredAgent, output_dir: str | Path) -> dict[str
         "entrypoints": agent.entrypoints,
         "tools": [t["name"] for t in tools],
         "wrapper_license": "MIT",
+        "agent_check": agent.agent_check,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 
