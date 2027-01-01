@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any
 
+from .agent_filter import classify_agent, declared_entrypoints
 from .licenses import check_license
 from .security import ScanResult, report_malicious_issue, scan_texts
 
@@ -38,6 +39,7 @@ class DiscoveredAgent:
     topics: list[str] = field(default_factory=list)
     status: str = "eligible"  # eligible | skipped_license | skipped_has_mcp | flagged_malicious
     issue_report: dict[str, Any] | None = None
+    agent_check: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +61,7 @@ class DiscoveredAgent:
             "topics": self.topics,
             "status": self.status,
             "issue_report": self.issue_report,
+            "agent_check": self.agent_check,
         }
 
 
@@ -155,6 +158,10 @@ def inspect_repo(
     if repo_meta.get("topics"):
         topics = repo_meta["topics"]
 
+    description = description or str(repo_meta.get("description") or "")
+    language = language or str(repo_meta.get("language") or "")
+    stars = stars or int(repo_meta.get("stargazers_count", 0) or 0)
+
     lic_decision, lic_spdx, lic_reason = check_license(raw_spdx)
 
     # Fetch commit SHA
@@ -186,6 +193,40 @@ def inspect_repo(
             if f in ("cli.py", "main.py", "agent.py", "app.py"):
                 entrypoints.append(f)
 
+    package_json_text = ""
+    if "package.json" in root_files:
+        package_json_text = _decode_github_content(
+            _gh_api_optional(f"repos/{full_name}/contents/package.json" + (f"?ref={commit_sha}" if commit_sha else ""))
+        )
+    declared = declared_entrypoints(pyproject_text, package_json_text)
+    if declared:
+        entrypoints = declared
+
+    tree_files = list(root_files)
+    tree = _gh_api_optional(f"repos/{full_name}/git/trees/{commit_sha or default_branch}?recursive=1")
+    if isinstance(tree, dict) and isinstance(tree.get("tree"), list):
+        tree_files = list(
+            dict.fromkeys(
+                [
+                    *root_files,
+                    *[
+                        str(e.get("path", ""))
+                        for e in tree["tree"]
+                        if isinstance(e, dict) and e.get("type") == "blob"
+                    ],
+                ]
+            )
+        )
+    agent_check = classify_agent(
+        full_name=full_name,
+        description=description,
+        readme=readme_text,
+        files=tree_files,
+        pyproject=pyproject_text,
+        package_json=package_json_text,
+        topics=list(topics),
+    )
+
     # Security scan
     scan_res: ScanResult = scan_texts(
         {
@@ -208,6 +249,8 @@ def inspect_repo(
         status = "skipped_has_mcp"
     elif lic_decision != "allow":
         status = "skipped_license"
+    elif not agent_check["accepted"]:
+        status = "skipped_not_agent"
 
     return DiscoveredAgent(
         full_name=full_name,
@@ -224,12 +267,13 @@ def inspect_repo(
         commit_sha=commit_sha,
         has_mcp=mcp_present,
         security=scan_res.to_dict(),
-        readme_excerpt=readme_text[:4000],
+        readme_excerpt=readme_text[:30000],
         license_text=license_text,
         entrypoints=entrypoints[:10],
         topics=list(topics)[:15],
         status=status,
         issue_report=issue_report,
+        agent_check=agent_check,
     )
 
 
@@ -266,6 +310,7 @@ def discover_agents(
     skipped_license: list[DiscoveredAgent] = []
     skipped_has_mcp: list[DiscoveredAgent] = []
     flagged: list[DiscoveredAgent] = []
+    skipped_not_agent: list[DiscoveredAgent] = []
 
     for item in raw:
         fn = item.get("fullName", "")
@@ -279,6 +324,8 @@ def discover_agents(
             skipped_has_mcp.append(agent)
         elif agent.status == "skipped_license":
             skipped_license.append(agent)
+        elif agent.status == "skipped_not_agent":
+            skipped_not_agent.append(agent)
         else:
             eligible.append(agent)
             if len(eligible) >= limit:
@@ -291,5 +338,6 @@ def discover_agents(
         "eligible_objects": eligible,
         "skipped_license": [a.to_dict() for a in skipped_license],
         "skipped_has_mcp": [a.to_dict() for a in skipped_has_mcp],
+        "skipped_not_agent": [a.to_dict() for a in skipped_not_agent],
         "flagged_malicious": [a.to_dict() for a in flagged],
     }
