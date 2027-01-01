@@ -31,6 +31,7 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, baseline: tuple[float,
     agent = _sample_agent()
     wdir = Path(generate_wrapper(agent, tmp_path)["wrapper_dir"])
     base = (wdir / "WRAPPER_SPEC.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(tuner, "_task_tuning_blocks", lambda *args: [(name, f"BLOCK:{name}:") for name in scores])
     monkeypatch.setattr(tuner, "_tuning_blocks", lambda *args: [(name, f"BLOCK:{name}:") for name in scores])
     seen: list[str] = []
     verification = list(verify or [])

@@ -155,6 +155,10 @@ def inspect_repo(
     if repo_meta.get("topics"):
         topics = repo_meta["topics"]
 
+    description = description or str(repo_meta.get("description") or "")
+    language = language or str(repo_meta.get("language") or "")
+    stars = stars or int(repo_meta.get("stargazers_count", 0) or 0)
+
     lic_decision, lic_spdx, lic_reason = check_license(raw_spdx)
 
     # Fetch commit SHA
@@ -224,7 +228,7 @@ def inspect_repo(
         commit_sha=commit_sha,
         has_mcp=mcp_present,
         security=scan_res.to_dict(),
-        readme_excerpt=readme_text[:4000],
+        readme_excerpt=readme_text[:30000],
         license_text=license_text,
         entrypoints=entrypoints[:10],
         topics=list(topics)[:15],

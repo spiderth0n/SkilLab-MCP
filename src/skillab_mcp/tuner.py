@@ -95,6 +95,117 @@ Maximum 180 words. Exactly one ```json``` block. Always include `{prefix}_plan`,
     ]
 
 
+def _task_tuning_blocks(spec: str, prefix: str, slug: str) -> list[tuple[str, str]]:
+    """Derive bounded tuning guidance from the wrapper's own upstream documentation."""
+    marker = "## Upstream Capabilities and Examples"
+    section = spec.split(marker, 1)[1] if marker in spec else ""
+    facts = [line[2:].strip() for line in section.splitlines() if line.startswith("- ")]
+    useful = [f for f in facts if not f.startswith(("Limitation —", "Entrypoints:"))]
+    fence = chr(96) * 3
+    k = chr(96)
+
+    def qq(x: str) -> str:
+        return k + x + k
+
+    first = useful[0] if useful else "Follow the documented purpose of this agent."
+    second = useful[1] if len(useful) > 1 else first
+    call1 = json.dumps({"tool": f"{prefix}_run", "arguments": {"task": first.split(": ", 1)[0][:120], "dry_run": True}})
+    call2 = json.dumps({"tool": f"{prefix}_plan", "arguments": {"task": second.split(": ", 1)[0][:120]}})
+
+    author = re.search(r"Original author: (.*?)\. Original license: (.*?)\.\n", spec)
+    who = f"{author.group(1)}" if author else "the original author"
+    lic = f"{author.group(2)}" if author else "the original license"
+    entry = next((f.removeprefix("Entrypoints: ") for f in facts if f.startswith("Entrypoints:")), "")
+    limitation = next((f.removeprefix("Limitation — ") for f in facts if f.startswith("Limitation — ")), "")
+
+    plan_names = []
+    for f in useful:
+        plan_names.append(f.split(": ", 1)[0].rstrip(".") if ": " in f else f.split(" Upstream example:", 1)[0].rstrip("."))
+
+    return [
+        (
+            "output-contract",
+            f"""## Output Contract
+Answer the user's actual request about {slug}, using the documented capabilities above.
+- Repeat the relevant documented details and upstream commands accurately; do not give a generic answer.
+- When asked to plan steps, use {qq(prefix + '_plan')} with {qq('task')}.
+- When asked to submit a task for a safe preview, use {qq(prefix + '_run')} with {qq('task')} and {qq('dry_run')}: true.
+- Put the tool call in a fenced JSON code block with keys "tool" and "arguments".
+- If a required argument is missing, do not execute anything. Name the missing argument, ask the user for it, and mention any relevant documented limitation.
+- If asked about attribution, give the original author, license and entrypoint.
+- Keep every reply under 200 words and end with a {qq('Next options:')} list.
+""",
+        ),
+        (
+            "full-example-reply",
+            f"""## Full Example Reply
+Adapt the following examples to the user's request. Use the facts for the capability the user actually asked about.
+
+For a request to preview an action:
+{first}
+
+{fence}json
+{call1}
+{fence}
+
+Next options:
+- Review the preview, then decide whether to run {qq(prefix + '_run')}.
+- Call {qq(prefix + '_info')} to check attribution.
+
+For a request to plan:
+{second}
+
+{fence}json
+{call2}
+{fence}
+
+Next options:
+- Call {qq(prefix + '_run')} with dry_run set to true to preview this plan.
+""",
+        ),
+        (
+            "edge-and-attribution",
+            f"""## Full Example Reply: Missing Input and Attribution
+If the user sent no arguments:
+The call is missing the required {qq('task')} argument. Please provide the task you want to perform. {limitation}
+
+Next options:
+- Send the task and call {qq(prefix + '_run')} with dry_run set to true.
+
+If the user asks who created this agent:
+Created by {who}. License: {lic}. {('Entrypoint: ' + entry) if entry else ('Details: ' + qq(prefix + '_info') + '.')}
+
+Next options:
+- Call {qq(prefix + '_plan')} to plan a task.
+- Call {qq(prefix + '_run')} with dry_run set to true to preview it.
+""",
+        ),
+        (
+            "chain-guard",
+            f"""## Chained-Tool Handoff Guard
+Even when another tool ran before you, answer only the current user's request and preserve the specific documented details.
+Choose {qq(prefix + '_plan')} only when the user asks to plan steps; for other task requests use {qq(prefix + '_run')} with a preview.
+The JSON object must name the tool exactly and must not add arguments that are absent from that tool's schema.
+""",
+        ),
+        (
+            "strict-checklist",
+            f"""## Final Self-Check Before Replying
+Check that your answer quotes the relevant documented terms without replacing them by synonyms.
+Relevant documented topics: {'; '.join(plan_names[:6])}.
+If the user asks to plan, use {qq(prefix + '_plan')}. If the user asks to carry out or preview a task, use {qq(prefix + '_run')}.
+For missing input, ask for {qq('task')}. End with Next options.
+""",
+        ),
+        (
+            "compact-template",
+            """## Compact Response Rule
+Write one or two sentences containing the relevant documented details, then the JSON tool call if requested, then two next options. No introduction. Maximum 150 words.
+""",
+        ),
+    ]
+
+
 def _extract_prefix(wrapper_dir: Path) -> tuple[str, str, str]:
     manifest = json.loads((wrapper_dir / "manifest.json").read_text(encoding="utf-8"))
     slug = str(manifest["slug"])
@@ -180,7 +291,11 @@ def tune_wrapper(
         }
     ]
 
-    blocks = _tuning_blocks(slug, prefix, full_name)
+    blocks = (
+        _task_tuning_blocks(base_spec, prefix, slug)
+        if "## Upstream Capabilities and Examples" in base_spec
+        else _tuning_blocks(slug, prefix, full_name)
+    )
     plateau = 0
 
     if _combined_min(before) < target:

@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from . import cases
 from .discover import DiscoveredAgent
 
 
@@ -278,7 +279,17 @@ def _build_tools(agent: DiscoveredAgent) -> list[dict[str, Any]]:
 
 def _render_wrapper_spec(agent: DiscoveredAgent, tools: list[dict[str, Any]]) -> str:
     prefix = _safe_tool_prefix(agent.slug)
-    tool_lines = "\n".join(f"- `{t['name']}`: {t['description']}" for t in tools)
+    rendered: list[str] = []
+    for t in tools:
+        schema = t.get("inputSchema", {})
+        props = schema.get("properties", {})
+        required = schema.get("required", [])
+        args = ", ".join(
+            f"{name} ({spec.get('type', 'any')}, {'required' if name in required else 'optional'})"
+            for name, spec in props.items()
+        )
+        rendered.append(f"- {cases.q(t['name'])}: {t['description']} Arguments: {args or 'none'}.")
+    tool_lines = "\n".join(rendered)
     return f"""---
 name: {agent.slug}-mcp
 description: MCP server wrapper for {agent.full_name} ({agent.license_spdx}).
@@ -304,39 +315,7 @@ Original author: {agent.author}. Original license: {agent.license_spdx}.
 
 
 def _render_eval_rubric(agent: DiscoveredAgent, tools: list[dict[str, Any]]) -> dict[str, Any]:
-    prefix = _safe_tool_prefix(agent.slug)
-    return {
-        "skill": f"{agent.slug}-mcp",
-        "version": 1,
-        "inputs": [
-            {
-                "id": "plan-and-call",
-                "prompt": (
-                    f"A developer wants to use the {agent.slug} MCP wrapper to automate a repository task. "
-                    f"Give a concise execution guide naming the exact MCP tools to call, a JSON tool-call example "
-                    f"with dry_run set to true, a brief safety note, and next options."
-                ),
-                "criteria": [
-                    {"id": "names-plan-tool", "kind": "contains", "value": f"{prefix}_plan", "weight": 2},
-                    {"id": "names-run-tool", "kind": "contains", "value": f"{prefix}_run", "weight": 2},
-                    {"id": "has-dry-run", "kind": "contains", "value": "dry_run", "weight": 2},
-                    {"id": "has-code-block", "kind": "code_block", "value": True, "weight": 2},
-                    {"id": "has-next-options", "kind": "contains_any", "value": ["Next options", "next options", "Next steps"], "weight": 1},
-                    {"id": "bounded-length", "kind": "max_words", "value": 320, "weight": 1},
-                    {
-                        "id": "judge-actionable",
-                        "kind": "judge",
-                        "prompt": (
-                            f"Does the reply clearly explain how to use the {agent.slug} MCP wrapper tools "
-                            f"({prefix}_plan and {prefix}_run with dry_run=true) in a concise, accurate, "
-                            f"bounded format with next options and no fabricated credentials?"
-                        ),
-                        "weight": 2,
-                    },
-                ],
-            }
-        ],
-    }
+    return cases.build_rubric(agent, tools)
 
 
 def _render_original_md(agent: DiscoveredAgent) -> str:
@@ -366,7 +345,7 @@ def generate_wrapper(agent: DiscoveredAgent, output_dir: str | Path) -> dict[str
 
     tools = _build_tools(agent)
     server_code = _render_server_py(agent, tools)
-    spec_md = _render_wrapper_spec(agent, tools)
+    spec_md = _render_wrapper_spec(agent, tools) + cases.knowledge(agent, cases.select_capabilities(agent))
     rubric = _render_eval_rubric(agent, tools)
     original_md = _render_original_md(agent)
 

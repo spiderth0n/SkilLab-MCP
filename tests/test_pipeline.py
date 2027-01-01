@@ -28,7 +28,13 @@ def _sample_agent(slug: str = "demo-agent", license_spdx: str = "MIT") -> Discov
         commit_sha="abcdef1234567890abcdef1234567890abcdef12",
         has_mcp=False,
         security={"verdict": "clean", "risk_score": 0, "engine": "static-fallback", "findings": []},
-        readme_excerpt="# Demo Agent\nCLI tool for automating repo tasks.",
+        readme_excerpt=(
+            "# Demo Agent\n\n"
+            "## Features\n"
+            "- **Fix failing tests**: Reads test logs, edits source files and reruns pytest.\n"
+            "- **Review changes**: Summarizes commits and detects security regressions.\n"
+            "- **Migrate databases**: Generates migration scripts and applies them inside containers.\n"
+        ),
         license_text="MIT License\n\nCopyright (c) Example Author",
         entrypoints=["demo-agent -> demo_agent.cli:main"],
         topics=["python", "cli", "agent"],
