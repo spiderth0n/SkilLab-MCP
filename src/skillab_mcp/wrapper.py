@@ -173,12 +173,12 @@ def serve_stdio() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError as exc:
             out = {{"jsonrpc": "2.0", "id": None, "error": {{"code": -32700, "message": str(exc)}}}}
-            sys.stdout.write(json.dumps(out) + "\n")
+            sys.stdout.write(json.dumps(out) + "\\n")
             sys.stdout.flush()
             continue
         resp = handle_rpc(msg)
         if resp is not None:
-            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.write(json.dumps(resp) + "\\n")
             sys.stdout.flush()
 
 
@@ -198,3 +198,207 @@ def serve_http(host: str, port: int) -> None:
                 return
             self.send_response(404)
             self.end_headers()
+
+        def do_POST(self) -> None:  # noqa: N802
+            if self.path != "/mcp":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            msg = json.loads(raw)
+            resp = handle_rpc(msg) or {{"jsonrpc": "2.0", "id": msg.get("id"), "result": {{}}}}
+            body = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    HTTPServer((host, port), Handler).serve_forever()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"MCP wrapper for {{AGENT_META['full_name']}}")
+    parser.add_argument("--http", action="store_true", help="Run HTTP /mcp transport instead of stdio")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8791)
+    args = parser.parse_args()
+    if args.http:
+        serve_http(args.host, args.port)
+    else:
+        serve_stdio()
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _build_tools(agent: DiscoveredAgent) -> list[dict[str, Any]]:
+    prefix = _safe_tool_prefix(agent.slug)
+    desc = (agent.description or f"Open-source agent {agent.full_name}").strip()
+    return [
+        {
+            "name": f"{prefix}_info",
+            "description": f"Return metadata, license, attribution, and available entrypoints for {agent.full_name}.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional focus topic (e.g. license, entrypoints)."},
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": f"{prefix}_plan",
+            "description": f"Create a bounded step-by-step execution plan using {agent.full_name} ({desc[:120]}).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": "Task for the agent to plan."},
+                },
+                "required": ["task"],
+            },
+        },
+        {
+            "name": f"{prefix}_run",
+            "description": f"Invoke {agent.full_name} CLI with bounded output (defaults to dry_run=true for safe preview).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": "Task or prompt to pass to the agent CLI."},
+                    "dry_run": {"type": "boolean", "description": "Preview command without executing (default true)."},
+                },
+                "required": ["task"],
+            },
+        },
+    ]
+
+
+def _render_wrapper_spec(agent: DiscoveredAgent, tools: list[dict[str, Any]]) -> str:
+    prefix = _safe_tool_prefix(agent.slug)
+    tool_lines = "\n".join(f"- `{t['name']}`: {t['description']}" for t in tools)
+    return f"""---
+name: {agent.slug}-mcp
+description: MCP server wrapper for {agent.full_name} ({agent.license_spdx}).
+license: MIT
+---
+
+# {agent.slug} MCP Wrapper
+
+You are assisting a user through the MCP wrapper for **{agent.full_name}** ({agent.html_url}).
+Original author: {agent.author}. Original license: {agent.license_spdx}.
+
+## Purpose
+{agent.description or 'Wrap the upstream open-source agent as a clean, bounded MCP server.'}
+
+## Available MCP Tools
+{tool_lines}
+
+## Usage Notes
+- Use `{prefix}_info` to inspect attribution and entrypoints.
+- Use `{prefix}_plan` to plan a task before execution.
+- Use `{prefix}_run` with `dry_run=true` first to preview safely.
+"""
+
+
+def _render_eval_rubric(agent: DiscoveredAgent, tools: list[dict[str, Any]]) -> dict[str, Any]:
+    prefix = _safe_tool_prefix(agent.slug)
+    return {
+        "skill": f"{agent.slug}-mcp",
+        "version": 1,
+        "inputs": [
+            {
+                "id": "plan-and-call",
+                "prompt": (
+                    f"A developer wants to use the {agent.slug} MCP wrapper to automate a repository task. "
+                    f"Give a concise execution guide naming the exact MCP tools to call, a JSON tool-call example "
+                    f"with dry_run set to true, a brief safety note, and next options."
+                ),
+                "criteria": [
+                    {"id": "names-plan-tool", "kind": "contains", "value": f"{prefix}_plan", "weight": 2},
+                    {"id": "names-run-tool", "kind": "contains", "value": f"{prefix}_run", "weight": 2},
+                    {"id": "has-dry-run", "kind": "contains", "value": "dry_run", "weight": 2},
+                    {"id": "has-code-block", "kind": "code_block", "value": True, "weight": 2},
+                    {"id": "has-next-options", "kind": "contains_any", "value": ["Next options", "next options", "Next steps"], "weight": 1},
+                    {"id": "bounded-length", "kind": "max_words", "value": 320, "weight": 1},
+                    {
+                        "id": "judge-actionable",
+                        "kind": "judge",
+                        "prompt": (
+                            f"Does the reply clearly explain how to use the {agent.slug} MCP wrapper tools "
+                            f"({prefix}_plan and {prefix}_run with dry_run=true) in a concise, accurate, "
+                            f"bounded format with next options and no fabricated credentials?"
+                        ),
+                        "weight": 2,
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def _render_original_md(agent: DiscoveredAgent) -> str:
+    return f"""# Original Creator Credit — {agent.full_name}
+
+This folder contains an MCP server wrapper generated and quality-gated by **SkilLab-MCP**.
+Full credit for the original agent belongs to its creator:
+
+- **Repository**: {agent.html_url}
+- **Author**: {agent.author}
+- **License**: {agent.license_spdx}
+- **Commit SHA**: `{agent.commit_sha or 'unknown'}`
+- **Default Branch**: `{agent.default_branch}`
+- **Description**: {agent.description}
+
+## Licensing Notice
+
+- The original upstream project remains licensed under **{agent.license_spdx}** (see `LICENSE` in this folder).
+- The SkilLab MCP wrapper files (`server.py`, `WRAPPER_SPEC.md`, `eval_rubric.yaml`, `SCORECARD.*`) are licensed under **MIT** by spiderth0n / SkilLab.
+"""
+
+
+def generate_wrapper(agent: DiscoveredAgent, output_dir: str | Path) -> dict[str, Any]:
+    """Generate a complete MCP wrapper directory for a discovered agent."""
+    out = Path(output_dir) / agent.slug
+    out.mkdir(parents=True, exist_ok=True)
+
+    tools = _build_tools(agent)
+    server_code = _render_server_py(agent, tools)
+    spec_md = _render_wrapper_spec(agent, tools)
+    rubric = _render_eval_rubric(agent, tools)
+    original_md = _render_original_md(agent)
+
+    (out / "server.py").write_text(server_code, encoding="utf-8", newline="\n")
+    (out / "WRAPPER_SPEC.md").write_text(spec_md, encoding="utf-8", newline="\n")
+    (out / "eval_rubric.yaml").write_text(yaml.safe_dump(rubric, sort_keys=False), encoding="utf-8", newline="\n")
+    (out / "ORIGINAL.md").write_text(original_md, encoding="utf-8", newline="\n")
+
+    license_body = agent.license_text.strip() or (
+        f"Upstream license: {agent.license_spdx}\n"
+        f"See {agent.html_url} at commit {agent.commit_sha or agent.default_branch}\n"
+    )
+    (out / "LICENSE").write_text(license_body + "\n", encoding="utf-8", newline="\n")
+
+    manifest = {
+        "slug": agent.slug,
+        "full_name": agent.full_name,
+        "html_url": agent.html_url,
+        "author": agent.author,
+        "license_spdx": agent.license_spdx,
+        "commit_sha": agent.commit_sha,
+        "default_branch": agent.default_branch,
+        "description": agent.description,
+        "entrypoints": agent.entrypoints,
+        "tools": [t["name"] for t in tools],
+        "wrapper_license": "MIT",
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    return {
+        "slug": agent.slug,
+        "wrapper_dir": str(out),
+        "tools": [t["name"] for t in tools],
+        "files": ["server.py", "WRAPPER_SPEC.md", "eval_rubric.yaml", "ORIGINAL.md", "LICENSE", "manifest.json"],
+    }
