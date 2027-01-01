@@ -173,12 +173,12 @@ def serve_stdio() -> None:
             msg = json.loads(line)
         except json.JSONDecodeError as exc:
             out = {{"jsonrpc": "2.0", "id": None, "error": {{"code": -32700, "message": str(exc)}}}}
-            sys.stdout.write(json.dumps(out) + "\n")
+            sys.stdout.write(json.dumps(out) + "\\n")
             sys.stdout.flush()
             continue
         resp = handle_rpc(msg)
         if resp is not None:
-            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.write(json.dumps(resp) + "\\n")
             sys.stdout.flush()
 
 
