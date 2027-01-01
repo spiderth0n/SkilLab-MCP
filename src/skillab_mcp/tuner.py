@@ -107,6 +107,37 @@ def _combined_min(res: dict[str, Any]) -> float:
     return min(float(res["alone_min"]), float(res["chain_min"]))
 
 
+def _rank(res: dict[str, Any]) -> tuple[float, float]:
+    """Order versions by minimum alone score, then minimum chained score."""
+    return float(res["alone_min"]), float(res["chain_min"])
+
+
+def _regresses(candidate: dict[str, Any], best: dict[str, Any]) -> bool:
+    return (
+        float(candidate["alone_min"]) < float(best["alone_min"])
+        or float(candidate["chain_min"]) < float(best["chain_min"])
+    )
+
+
+def _is_better(candidate: dict[str, Any], best: dict[str, Any]) -> bool:
+    """Accept only strict improvements that regress neither alone nor chained scores."""
+    return not _regresses(candidate, best) and _rank(candidate) > _rank(best)
+
+
+def _conservative(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Keep the lowest observed alone and chained results for a version that failed verification."""
+    out = dict(current)
+    for mode in ("alone", "chain"):
+        if float(previous[f"{mode}_min"]) < float(current[f"{mode}_min"]):
+            for suffix in ("min", "mean", "samples"):
+                out[f"{mode}_{suffix}"] = previous[f"{mode}_{suffix}"]
+            if mode in previous:
+                out[mode] = previous[mode]
+    out["fails"] = sorted(set(previous.get("fails", [])) | set(current.get("fails", [])))
+    out["passed"] = False
+    return out
+
+
 def tune_wrapper(
     wrapper_dir: str | Path,
     *,
@@ -125,10 +156,17 @@ def tune_wrapper(
     base_spec = spec_path.read_text(encoding="utf-8")
     slug, prefix, full_name = _extract_prefix(wdir)
 
-    before = qg_check_wrapper(wdir, provider=provider, model=model, seeds=seeds, threshold=threshold, ollama_url=ollama_url)
-    best_spec = base_spec
-    best_res = before
-    best_score = _combined_min(before)
+    def evaluate() -> dict[str, Any]:
+        return qg_check_wrapper(
+            wdir, provider=provider, model=model, seeds=seeds, threshold=threshold, ollama_url=ollama_url
+        )
+
+    before = evaluate()
+    # Every accepted version is retained so a failed verification can fall back to an earlier one.
+    versions: list[dict[str, Any]] = [
+        {"spec": base_spec, "res": before, "applied": [], "iteration": 0, "rejected": False}
+    ]
+    best = versions[0]
 
     history: list[dict[str, Any]] = [
         {
@@ -136,73 +174,92 @@ def tune_wrapper(
             "block": "baseline",
             "alone_min": before["alone_min"],
             "chain_min": before["chain_min"],
-            "combined_min": best_score,
+            "combined_min": _combined_min(before),
             "fails": before["fails"],
+            "accepted": True,
         }
     ]
 
     blocks = _tuning_blocks(slug, prefix, full_name)
-    applied: list[str] = []
     plateau = 0
 
-    if best_score < target:
+    if _combined_min(before) < target:
         for idx, (block_name, block_text) in enumerate(blocks, 1):
-            candidate_spec = best_spec.rstrip() + "\n\n" + block_text.strip() + "\n"
+            candidate_spec = str(best["spec"]).rstrip() + "\n\n" + block_text.strip() + "\n"
             spec_path.write_text(candidate_spec, encoding="utf-8", newline="\n")
-            res = qg_check_wrapper(
-                wdir, provider=provider, model=model, seeds=seeds, threshold=threshold, ollama_url=ollama_url
-            )
-            cmin = _combined_min(res)
+            res = evaluate()
+            accepted = _is_better(res, best["res"])
             history.append(
                 {
                     "iteration": idx,
                     "block": block_name,
                     "alone_min": res["alone_min"],
                     "chain_min": res["chain_min"],
-                    "combined_min": cmin,
+                    "combined_min": _combined_min(res),
                     "fails": res["fails"],
+                    "accepted": accepted,
                 }
             )
-            if cmin > best_score or (cmin == best_score and res["alone_mean"] + res["chain_mean"] > best_res["alone_mean"] + best_res["chain_mean"]):
-                best_spec = candidate_spec
-                best_res = res
-                best_score = cmin
-                applied.append(block_name)
+            if accepted:
+                best = {
+                    "spec": candidate_spec,
+                    "res": res,
+                    "applied": [*best["applied"], block_name],
+                    "iteration": idx,
+                    "rejected": False,
+                }
+                versions.append(best)
                 plateau = 0
             else:
-                spec_path.write_text(best_spec, encoding="utf-8", newline="\n")
+                spec_path.write_text(best["spec"], encoding="utf-8", newline="\n")
                 plateau += 1
 
-            if best_score >= target:
+            if _combined_min(best["res"]) >= target:
                 break
             if plateau >= max_plateau:
                 break
 
-    # Restore best spec and run double-verification if >= threshold
-    spec_path.write_text(best_spec, encoding="utf-8", newline="\n")
+    spec_path.write_text(best["spec"], encoding="utf-8", newline="\n")
 
     verified = False
     verification_runs: list[dict[str, Any]] = []
-    if best_score >= threshold:
-        all_ok = True
-        for k in range(max(1, verify_runs)):
-            vres = qg_check_wrapper(
-                wdir, provider=provider, model=model, seeds=seeds, threshold=threshold, ollama_url=ollama_url
-            )
-            verification_runs.append(
-                {
-                    "run": k + 1,
-                    "alone_min": vres["alone_min"],
-                    "chain_min": vres["chain_min"],
-                    "passed": vres["passed"],
-                }
-            )
-            if not vres["passed"]:
-                all_ok = False
-                best_res = vres
+    if _combined_min(best["res"]) >= threshold:
+        # If the chosen version regresses during verification, fall back to earlier retained versions.
+        fallback: dict[str, Any] | None = None
+        for index in range(len(versions) - 1, -1, -1):
+            v = versions[index]
+            if _combined_min(v["res"]) < threshold:
+                continue
+            spec_path.write_text(v["spec"], encoding="utf-8", newline="\n")
+            all_ok = True
+            for k in range(max(1, verify_runs)):
+                vres = evaluate()
+                ok = bool(vres["passed"]) and not _regresses(vres, v["res"])
+                verification_runs.append(
+                    {
+                        "run": k + 1,
+                        "iteration": v["iteration"],
+                        "alone_min": vres["alone_min"],
+                        "chain_min": vres["chain_min"],
+                        "passed": ok,
+                    }
+                )
+                if not ok:
+                    all_ok = False
+                    v["res"] = _conservative(v["res"], vres)
+                    break
+            if all_ok:
+                best = v
+                verified = True
                 break
-            best_res = vres
-        verified = all_ok
+            if fallback is None or _is_better(v["res"], fallback["res"]):
+                fallback = v
+        if not verified and fallback is not None:
+            best = fallback
+
+    spec_path.write_text(best["spec"], encoding="utf-8", newline="\n")
+    best_res = best["res"]
+    applied = best["applied"]
 
     status = "passed" if verified else "pending"
     scorecard = {
@@ -215,6 +272,7 @@ def tune_wrapper(
         "model": model if provider != "fake" else "fake",
         "seeds": list(seeds),
         "applied_blocks": applied,
+        "best_iteration": best["iteration"],
         "before": {
             "alone_min": before["alone_min"],
             "alone_mean": before["alone_mean"],
